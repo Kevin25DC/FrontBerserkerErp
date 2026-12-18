@@ -9,7 +9,12 @@ import { useToast } from '@/components/providers';
 import { Badge, Empty, Field, Modal, PageHeader } from '@/components/ui';
 import { api } from '@/lib/api';
 import { date, digitsToNumber, money, todayISO } from '@/lib/format';
+import { quotaDatesFromFirst } from '@/lib/schedule';
 import type { Customer, InvoiceDetail, Page, Quote, QuoteDetail, TransactionType } from '@/lib/types';
+
+/** 15/01/2027 · 31/01/2027 · … · 31/05/2027 (10 cuotas) — corto aunque sean muchas cuotas. */
+const previewDates = (ds: string[]) => (ds.length <= 6 ? ds.map((d) => date(d)).join(' · ')
+  : `${ds.slice(0, 4).map((d) => date(d)).join(' · ')} · … · ${date(ds[ds.length - 1])} (${ds.length} cuotas)`);
 
 const METHODS = ['Efectivo', 'Transferencia', 'Tarjeta débito', 'Tarjeta crédito', 'Credito', 'Otro'];
 
@@ -32,6 +37,7 @@ function FacturarForm() {
   const [quotas, setQuotas] = useState(1);
   const [frequency, setFrequency] = useState<'Mensual' | 'Quincenal' | 'Semanal'>('Mensual');
   const [initialFee, setInitialFee] = useState(0);
+  const [firstQuota, setFirstQuota] = useState('');
   const [quote, setQuote] = useState<QuoteDetail | null>(null);
   const [pickQuote, setPickQuote] = useState(false);
   const credit = method === 'Credito';
@@ -71,7 +77,7 @@ function FacturarForm() {
         customer_id: customer?.id, transaction_type_id: typeId, invoice_date: invoiceDate, payment_method: method,
         lines: lines.filter((l) => l.item_id).map((l) => ({ item_id: l.item_id, quantity: l.quantity, price: l.price })),
         discount_percent: discount, delivery_amount: delivery, notes: notes || null,
-        ...(credit ? { quotas, payment_frequency: frequency, initial_fee: initialFee } : {}),
+        ...(credit ? { quotas, payment_frequency: frequency, initial_fee: initialFee, first_quota_date: firstQuota || null } : {}),
         quote_id: quote?.id ?? null,
       },
     }),
@@ -88,6 +94,7 @@ function FacturarForm() {
     if (!customer) return toast.error('Selecciona el cliente.');
     if (!method) return toast.error('Selecciona el método de pago.');
     if (!lines.some((l) => l.item_id)) return toast.error('Agrega al menos un producto.');
+    if (credit && firstQuota && firstQuota < invoiceDate) return toast.error('La fecha de la primera cuota no puede ser anterior a la fecha de la factura.');
     save.mutate();
   }
 
@@ -140,7 +147,19 @@ function FacturarForm() {
               <div className="input-group"><span className="addon">$</span><input className="input" inputMode="numeric" value={initialFee ? initialFee.toLocaleString('es-CO') : ''} onChange={(e) => setInitialFee(digitsToNumber(e.target.value))} /></div>
             </Field>
             <Field label="Valor aprox. por cuota"><input className="input" disabled value={money(Math.max(t.subtotal - t.discount - initialFee, 0) / quotas)} /></Field>
+            <Field label="Fecha de la primera cuota" error={firstQuota && firstQuota < invoiceDate ? 'No puede ser anterior a la fecha de la factura.' : undefined}
+              help={firstQuota ? undefined : 'Opcional. Si la dejas vacía, el sistema la calcula como siempre.'}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input className="input" type="date" min={invoiceDate} value={firstQuota} onChange={(e) => setFirstQuota(e.target.value)} />
+                {firstQuota ? <button type="button" className="btn btn-icon" title="Quitar fecha" onClick={() => setFirstQuota('')}><i className="bi bi-x-lg" /></button> : null}
+              </div>
+            </Field>
           </div>
+          {firstQuota && firstQuota >= invoiceDate ? (
+            <p className="small muted" style={{ marginTop: 10 }}>
+              <i className="bi bi-calendar-check" /> Fechas de las cuotas: {previewDates(quotaDatesFromFirst(firstQuota, quotas, frequency))}
+            </p>
+          ) : null}
         </div>
       ) : null}
 

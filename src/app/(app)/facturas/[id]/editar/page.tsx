@@ -8,7 +8,8 @@ import { LinesEditor, newLine, totals, TotalsBox, type Line } from '@/components
 import { useToast } from '@/components/providers';
 import { Badge, Field, PageHeader, Spinner } from '@/components/ui';
 import { api } from '@/lib/api';
-import { digitsToNumber, money } from '@/lib/format';
+import { date, digitsToNumber, money } from '@/lib/format';
+import { quotaDatesFromFirst } from '@/lib/schedule';
 import type { InvoiceDetail } from '@/lib/types';
 
 type QuotaEdit = { id: number; number: number; amount: number; payment_date: string; locked: boolean; paid: number };
@@ -32,6 +33,7 @@ export default function EditarFacturaPage({ params }: { params: Promise<{ id: st
   const [initialFee, setInitialFee] = useState(0);
   const [quotas, setQuotas] = useState<QuotaEdit[]>([]);
   const [touchedQuotas, setTouchedQuotas] = useState(false);
+  const [firstQuota, setFirstQuota] = useState('');
 
   useEffect(() => {
     if (!inv) return;
@@ -55,6 +57,19 @@ export default function EditarFacturaPage({ params }: { params: Promise<{ id: st
   const t = totals(lines, discount, delivery);
   const financed = Math.max(t.subtotal - t.discount - initialFee, 0);
   const sumQuotas = quotas.reduce((s, q) => s + q.amount, 0);
+  const lastLocked = quotas.filter((q) => q.locked).reduce((m, q) => (q.payment_date > m ? q.payment_date : m), '');
+  const firstQuotaError = !firstQuota ? '' : firstQuota < invoiceDate ? 'No puede ser anterior a la fecha de la factura.'
+    : lastLocked && firstQuota <= lastLocked ? `Debe ser posterior al ${date(lastLocked)} (última cuota con pagos).` : '';
+
+  /** Pone en la tabla las fechas nuevas de las cuotas sin pagos (la API aplica la misma regla al guardar). */
+  function reprogram(first: string, freq = frequency) {
+    setFirstQuota(first);
+    if (!first || quotasCount !== quotas.length) return;
+    const free = quotas.filter((q) => !q.locked);
+    const dates = quotaDatesFromFirst(first, free.length, freq);
+    const byId = new Map(free.map((q, i) => [q.id, dates[i]]));
+    setQuotas(quotas.map((q) => (byId.has(q.id) ? { ...q, payment_date: byId.get(q.id)! } : q)));
+  }
 
   const save = useMutation({
     mutationFn: () => api(`/invoices/${id}`, {
@@ -67,6 +82,7 @@ export default function EditarFacturaPage({ params }: { params: Promise<{ id: st
           quotas: quotasCount, payment_frequency: frequency, initial_fee: initialFee,
           // Si cambió el número de cuotas, la API reparte el saldo automáticamente
           quota_edits: touchedQuotas && quotasCount === quotas.length ? quotas.map((q) => ({ id: q.id, amount: q.amount, payment_date: q.payment_date })) : [],
+          first_quota_date: firstQuota || null,
         } : {}),
       },
     }),
@@ -83,7 +99,7 @@ export default function EditarFacturaPage({ params }: { params: Promise<{ id: st
   if (inv.status === 'Anulada') return <div className="alert warning">La factura está anulada y no se puede editar.</div>;
 
   return (
-    <form onSubmit={(e: FormEvent) => { e.preventDefault(); save.mutate(); }}>
+    <form onSubmit={(e: FormEvent) => { e.preventDefault(); if (credit && firstQuotaError) { toast.error(firstQuotaError); return; } save.mutate(); }}>
       <PageHeader back={{ href: `/facturas/${id}`, label: `Factura #${inv.invoice_number}` }} title={`Editar factura #${inv.invoice_number}`}
         subtitle="Puedes editar todo excepto el consecutivo. El stock se ajusta por la diferencia." />
       <div className="panel">
@@ -118,8 +134,15 @@ export default function EditarFacturaPage({ params }: { params: Promise<{ id: st
             <Field label="Número de cuotas" help="Al cambiarlo, el saldo se reparte entre las cuotas sin pagos.">
               <input className="input" type="number" min={quotas.filter((q) => q.locked).length} value={quotasCount} onChange={(e) => setQuotasCount(Number(e.target.value))} />
             </Field>
-            <Field label="Periodicidad"><select className="select" value={frequency} onChange={(e) => setFrequency(e.target.value)}><option>Mensual</option><option>Quincenal</option><option>Semanal</option></select></Field>
+            <Field label="Periodicidad"><select className="select" value={frequency} onChange={(e) => { setFrequency(e.target.value); if (firstQuota) reprogram(firstQuota, e.target.value); }}><option>Mensual</option><option>Quincenal</option><option>Semanal</option></select></Field>
             <Field label="Cuota inicial"><div className="input-group"><span className="addon">$</span><input className="input" inputMode="numeric" value={initialFee ? initialFee.toLocaleString('es-CO') : ''} onChange={(e) => setInitialFee(digitsToNumber(e.target.value))} /></div></Field>
+            <Field label="Primera cuota pendiente" error={firstQuotaError || undefined}
+              help={firstQuotaError ? undefined : 'Escoge la fecha y el sistema reprograma las cuotas sin pagos según la periodicidad.'}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input className="input" type="date" min={invoiceDate} value={firstQuota} onChange={(e) => reprogram(e.target.value)} />
+                {firstQuota ? <button type="button" className="btn btn-icon" title="Quitar" onClick={() => { setFirstQuota(''); if (inv) setQuotas(quotas.map((q) => ({ ...q, payment_date: inv.quota_list.find((x) => x.id === q.id)?.payment_date ?? q.payment_date }))); }}><i className="bi bi-x-lg" /></button> : null}
+              </div>
+            </Field>
           </div>
           {quotasCount === quotas.length ? (
             <>
