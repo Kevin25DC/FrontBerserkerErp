@@ -6,13 +6,15 @@ import { idFull, idNumber } from '@/lib/identification';
  *   invoice-cancel ← Invoice/receipt_pdf_cancel.html
  *   quota-receipt / quota-reversal: rediseñados (2026-11) con el estilo de la factura a crédito.
  *   quote          ← quote/quote_pdf.html
+ *   collection     ← cuenta_cobro/cc_pdf.html (cuenta de cobro)
  * El CSS de cada una es copia exacta (archivos *.css.ts). El marcado conserva las mismas
  * etiquetas, clases y textos; solo cambian las etiquetas de Django por los datos de la API.
  * Diferencias deliberadas: el descuento muestra su valor real (Django imprimía el % como
  * dinero) y las horas van en hora de Colombia (Django las imprimía en UTC).
  */
-import type { InvoiceDetail, PurchaseDetail, Quota, QuoteDetail } from '@/lib/types';
+import type { CollectionAccountDetail, InvoiceDetail, PurchaseDetail, Quota, QuoteDetail } from '@/lib/types';
 import cashCss from './invoice-cash.css';
+import collectionCss from './collection.css';
 import cancelCss from './invoice-cancel.css';
 import creditCss from './invoice-credit.css';
 import purchaseCss from './purchase.css';
@@ -757,6 +759,97 @@ export function quoteDoc(q: QuoteDetail, company: { name: string; nit: string },
   </div>
 </div>`;
   return { css: quoteCss, body };
+}
+
+// ---------------------------------------------------------------- cuenta de cobro
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+/** '2026-12-18' → '18 de diciembre de 2026' */
+const fechaLarga = (iso: string | null) => {
+  if (!iso) return '';
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  return `${d} de ${MESES[m - 1]} de ${y}`;
+};
+const qty = (v: string) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+export function collectionDoc(cc: CollectionAccountDetail, a: Assets): Rendered {
+  const doc = `${cc.debtor_doc_type} ${cc.debtor_document}${cc.debtor_doc_type === 'NIT' && cc.debtor_dv ? `-${cc.debtor_dv}` : ''}`;
+  const sep = (x: string, y: string) => `${esc(x)}${x && y ? ' · ' : ''}${esc(y)}`;
+  const rows = cc.lines.map((l) => `
+        <tr>
+          <td>${esc(l.description)}</td>
+          <td class="num">${qty(l.quantity)}</td>
+          <td class="num">$${int0(l.unit_value)}</td>
+          <td class="num">$${int0(l.subtotal)}</td>
+        </tr>`).join('');
+  const accountType = cc.account_type === 'corriente' ? 'corriente' : 'de ahorros';
+  const payBlock = cc.account_number ? `
+      <div class="block">
+        <div class="label">Datos para el pago</div>
+        <p><strong>${esc(cc.bank)}</strong> · Cuenta ${accountType}</p>
+        <p>No. ${esc(cc.account_number)}</p>
+        ${cc.account_holder ? `<p>Titular: ${esc(cc.account_holder)}</p>` : ''}
+      </div>` : '';
+  const dueBlock = cc.due_date || cc.notes ? `
+      <div class="block">
+        ${cc.due_date ? `<div class="label">Pagar antes de</div><p><strong>${fechaLarga(cc.due_date)}</strong></p>` : ''}
+        ${cc.notes ? `<div class="label" style="margin-top:6px">Observaciones</div><p>${esc(cc.notes).replace(/\n/g, '<br>')}</p>` : ''}
+      </div>` : '';
+  const statusLabel = { pendiente: 'PENDIENTE', pagada: 'PAGADA', anulada: 'ANULADA' }[cc.status];
+  const body = `
+<div class="page">
+  ${cc.status !== 'pendiente' ? `<div class="stamp ${cc.status}">${statusLabel}</div>` : ''}
+  <div class="header">
+    <div class="logo">
+      <img src="${a.logo}" width="1890" height="945" alt="${esc(cc.issuer_name)} Logo">
+    </div>
+    <div class="title">
+      <h2>CUENTA<br>DE COBRO</h2>
+      <p class="number">NO. ${esc(cc.code)}</p>
+    </div>
+  </div>
+  <div class="body">
+    <p class="place-date">${esc(cc.city)}, ${fechaLarga(cc.issue_date)}</p>
+    <div class="party">
+      <div class="name">${esc(cc.debtor_name.toUpperCase())}</div>
+      <div class="doc">${esc(doc)}</div>
+      ${cc.debtor_contact ? `<div class="extra">Atención: ${esc(cc.debtor_contact)}</div>` : ''}
+      ${cc.debtor_address || cc.debtor_city ? `<div class="extra">${sep(cc.debtor_address, cc.debtor_city)}</div>` : ''}
+      ${cc.debtor_phone || cc.debtor_email ? `<div class="extra">${sep(cc.debtor_phone, cc.debtor_email)}</div>` : ''}
+    </div>
+    <p class="owes">DEBE A:</p>
+    <div class="party">
+      <div class="name">${esc(cc.issuer_name.toUpperCase())}</div>
+      <div class="doc">${esc(cc.issuer_document)}</div>
+    </div>
+    <div class="amount">
+      <div class="label">La suma de</div>
+      <div class="words">${esc(cc.total_in_words)}</div>
+      <div class="number">$${int0(cc.total)}</div>
+    </div>
+    <div class="concept">
+      <div class="label">Por concepto de</div>
+      ${esc(cc.concept).replace(/\n/g, '<br>')}
+    </div>
+    <table>
+      <thead>
+        <tr><th>DESCRIPCIÓN</th><th class="num">CANT.</th><th class="num">VALOR UNIT.</th><th class="num">SUBTOTAL</th></tr>
+      </thead>
+      <tbody>${rows}
+        <tr class="total-row"><td colspan="3">TOTAL</td><td class="num">$${int0(cc.total)}</td></tr>
+      </tbody>
+    </table>
+    ${payBlock || dueBlock ? `<div class="grid">${payBlock}${dueBlock}\n    </div>` : ''}
+    ${cc.not_vat_responsible ? '<p class="declaration">Declaro que no soy responsable del impuesto sobre las ventas (IVA) y que no estoy obligado a expedir factura de venta por este concepto.</p>' : ''}
+    <div class="signature">
+      <strong>${esc(cc.issuer_name)}</strong>
+      ${esc(cc.issuer_document)}
+    </div>
+  </div>
+  <div class="footer">
+    ${esc(cc.issuer_name)} · ${esc(cc.issuer_document)} · +57 3005034055 · https://celuproco.com.co/
+  </div>
+</div>`;
+  return { css: collectionCss, body };
 }
 
 /** Elige la plantilla de factura igual que el sistema actual. */

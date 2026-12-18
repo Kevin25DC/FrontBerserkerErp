@@ -90,3 +90,24 @@ export interface Dashboard {
   cash_sales: Dec; credit_sales: Dec; customers: number; active_items: number; low_stock_count: number; low_stock: Item[];
   monthly_sales: Point[]; top_products: Point[]; new_customers: Point[];
 }
+
+// ---------------------------------------------------------------- Cuentas de cobro
+export type CollectionStatus = 'pendiente' | 'pagada' | 'anulada';
+export interface CollectionLine { description: string; quantity: Dec; unit_value: Dec; subtotal: Dec }
+export interface CollectionAccount {
+  id: number; code: string; number: number; issue_date: string; due_date: string | null; city: string;
+  debtor_type: 'empresa' | 'persona'; customer_id: number | null; debtor_name: string; debtor_doc_type: string;
+  debtor_document: string; debtor_dv: string; debtor_contact: string; debtor_address: string; debtor_city: string;
+  debtor_phone: string; debtor_email: string; issuer_name: string; issuer_document: string; concept: string;
+  total: Dec; total_in_words: string; bank: string; account_type: '' | 'ahorros' | 'corriente'; account_number: string;
+  account_holder: string; not_vat_responsible: boolean; notes: string; status: CollectionStatus; is_overdue: boolean;
+  paid_at: string | null; canceled_at: string | null; created_at: string;
+}
+export interface CollectionAccountDetail extends CollectionAccount { lines: CollectionLine[] }
+export interface CollectionPage extends Page<CollectionAccount> {
+  summary: { pending_count: number; pending_total: Dec; overdue_count: number };
+}
+export interface CollectionDefaults {
+  issuer_name: string; issuer_document: string; city: string; bank: string;
+  account_type: '' | 'ahorros' | 'corriente'; account_number: string; account_holder: string;
+}

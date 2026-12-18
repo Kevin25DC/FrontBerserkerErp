@@ -21,6 +21,7 @@ const NAV: NavEntry[] = [
     { href: '/facturar', icon: 'bi-plus-circle', label: 'Facturar' },
     { href: '/facturas', icon: 'bi-journal-text', label: 'Facturas' },
     { href: '/cotizaciones', icon: 'bi-file-earmark-text', label: 'Cotizaciones' },
+    { href: '/cuentas-cobro', icon: 'bi-file-earmark-ruled', label: 'Cuentas de cobro' },
     { href: '/clientes', icon: 'bi-people', label: 'Clientes' },
     { href: '/anular', icon: 'bi-x-octagon', label: 'Anular factura' },
   ] },
