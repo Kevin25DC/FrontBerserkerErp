@@ -841,6 +841,7 @@ export function collectionDoc(cc: CollectionAccountDetail, a: Assets): Rendered 
     ${payBlock || dueBlock ? `<div class="grid">${payBlock}${dueBlock}\n    </div>` : ''}
     ${cc.not_vat_responsible ? '<p class="declaration">Declaro que no soy responsable del impuesto sobre las ventas (IVA) y que no estoy obligado a expedir factura de venta por este concepto.</p>' : ''}
     <div class="signature">
+      <div class="signature-line"><img src="${a.firma}" alt="Firma"></div>
       <strong>${esc(cc.issuer_name)}</strong>
       ${esc(cc.issuer_document)}
     </div>
